@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sneak Out</title>
+<style>
+body{margin:0;overflow:hidden;font-family:system-ui,sans-serif;background:#cfe3df;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{display:block}
+#vr{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);padding:14px 24px;border:0;border-radius:8px;background:#16302b;color:#fff;font-size:18px;display:none}
+</style>
+</head>
+<body>
+<button id="vr">Enter VR</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe3df);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 100);
+camera.position.y = 1.6;
+const player = new THREE.Group();
+player.add(camera);
+scene.add(player);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667766, 1));
+
+function box(w,h,d,color,x,y,z,parent=scene){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshLambertMaterial({color}));
+  m.position.set(x,y,z); parent.add(m); return m;
+}
+box(8,0.1,11,0xb08d62, 0,-0.05,-3);          // floor
+box(8,3,0.1,0xf2ead8, 0,1.5,-8.5);           // front wall
+box(3,1.3,0.05,0x24463a, 0.8,1.7,-8.42);     // blackboard
+for(const x of [-4,4]) box(0.1,3,11,0xe6dcc6, x,1.5,-3);
+box(1.1,2.2,0.1,0x8a4b2a, -2.8,1.1,-8.4);    // toilet door
+for(const x of [-1.2,1.2,3]) for(const z of [-2,-4]) box(1,0.75,0.6,0x9b6b3f, x,0.38,z);
+
+const teacher = new THREE.Group();
+teacher.position.set(0.8,0,-7.3);
+scene.add(teacher);
+box(0.6,1.3,0.35,0x35507a, 0,0.65,0, teacher);
+box(0.45,0.45,0.45,0xf0c29a, 0,1.55,0, teacher);
+for(const x of [-0.1,0.1]) box(0.07,0.07,0.02,0x111111, x,1.6,0.23, teacher); // eyes (face +z)
+box(0.47,0.12,0.47,0x4a3020, 0,1.82,0, teacher);
+
+// Sign that shows in VR and on screen
+const cv = document.createElement('canvas'); cv.width=1024; cv.height=192;
+const ctx = cv.getContext('2d');
+const tex = new THREE.CanvasTexture(cv);
+const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.4,0.45), new THREE.MeshBasicMaterial({map:tex, depthTest:false}));
+sign.position.set(0,0.55,-2.4); sign.renderOrder=1;
+camera.add(sign);
+let shown='';
+function say(t){
+  if(t===shown) return; shown=t;
+  ctx.fillStyle='#16302b'; ctx.fillRect(0,0,1024,192);
+  ctx.fillStyle='#fff'; ctx.font='bold 56px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(t,512,96,980); tex.needsUpdate=true;
+}
+function fit(){
+  camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+  sign.scale.setScalar(Math.min(1, camera.aspect*1.3));
+}
+addEventListener('resize', fit); fit();
+
+let holding=false;
+addEventListener('pointerdown', e=>{ if(e.target.id!=='vr') holding=true; });
+for(const n of ['pointerup','pointercancel','blur']) addEventListener(n, ()=>holding=false);
+addEventListener('contextmenu', e=>e.preventDefault());
+for(const i of [0,1]){
+  const c = renderer.xr.getController(i);
+  c.addEventListener('selectstart', ()=>holding=true);
+  c.addEventListener('selectend', ()=>holding=false);
+  player.add(c);
+}
+
+// Teacher states: away -> warning -> looking
+let state='away', timer=3, message='', pause=0, won=false;
+const start = new THREE.Vector3(0,0,0), door = new THREE.Vector3(-2.8,0,-7.6);
+teacher.rotation.y = Math.PI;
+function next(){
+  if(state==='away'){ state='warning'; timer=0.8; }
+  else if(state==='warning'){ state='looking'; timer=1.5+Math.random()*1.5; }
+  else { state='away'; timer=2+Math.random()*2.5; }
+}
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if(pause>0){
+    pause-=dt; say(message);
+    if(pause<=0){ player.position.copy(start); state='away'; timer=3; won=false; holding=false; }
+  } else {
+    timer-=dt; if(timer<=0) next();
+    if(holding){
+      if(state==='looking'){ message='Caught! Back to your seat.'; pause=2.5; }
+      else {
+        const dir = door.clone().sub(player.position);
+        if(dir.length()<0.6){ message='You made it to the toilet!'; pause=4; won=true; }
+        else player.position.addScaledVector(dir.normalize(), 0.8*dt);
+      }
+    }
+    if(!pause || pause<=0) say(state==='away' ? 'Hold to sneak' : state==='warning' ? 'Hmm... let go!' : "Don't move!");
+  }
+  const target = state==='looking' ? 0 : state==='warning' ? Math.PI/2 : Math.PI;
+  teacher.rotation.y += (target-teacher.rotation.y)*Math.min(1,dt*10);
+  renderer.render(scene,camera);
+});
+
+const vr = document.getElementById('vr');
+if(navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok=>{ if(ok) vr.style.display='block'; });
+vr.onclick = async ()=>{
+  const session = await navigator.xr.requestSession('immersive-vr', {optionalFeatures:['local-floor']});
+  await renderer.xr.setSession(session);
+};
+</script>
+</body>
+</html>
